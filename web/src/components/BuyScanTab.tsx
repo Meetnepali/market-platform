@@ -7,6 +7,7 @@ import { DataTable, type Column } from './DataTable'
  *  Refreshed once per trading day by the scanner worker. */
 export function BuyScanTab() {
   const [scan, setScan] = useState<ScanResponse | null>(null)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -14,6 +15,7 @@ export function BuyScanTab() {
       .latestScan()
       .then(setScan)
       .catch(() => setError('Could not load scan results'))
+      .finally(() => setLoading(false))
   }, [])
 
   return (
@@ -21,9 +23,11 @@ export function BuyScanTab() {
       <h2>
         <span>Buy Signals</span>
         <span className="count">
-          {scan?.scan_date
-            ? `${scan.picks.length} picks · scanned ${scan.scan_date}`
-            : 'loading…'}
+          {loading
+            ? 'loading…'
+            : scan?.scan_date
+              ? `${scan.picks.length} picks · scanned ${scan.scan_date}`
+              : 'no scan yet'}
         </span>
       </h2>
       <p className="hint-text">

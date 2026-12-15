@@ -24,6 +24,10 @@ export function BuyScanTab() {
 
   useEffect(load, [load])
 
+  // A scan older than a long weekend is not "today's picks".
+  const scanAge = scan?.scan_date ? daysSince(scan.scan_date) : 0
+  const stale = scanAge > 4
+
   return (
     <section>
       <div className="heading-row">
@@ -34,7 +38,7 @@ export function BuyScanTab() {
             : error
               ? 'load failed'
               : scan?.scan_date
-                ? `${scan.picks.length} picks · scanned ${scan.scan_date}`
+                ? `${scan.picks.length} picks · scanned ${scan.scan_date}${stale ? ` (${scanAge} days ago)` : ''}`
                 : 'no scan yet'}
         </span>
       </div>
@@ -43,6 +47,13 @@ export function BuyScanTab() {
         bounce-back score. Picks with F&amp;O contracts show a call: nearest expiry with about ten
         days left, strike near price. Not investment advice; diversify across picks.
       </Banner>
+
+      {stale && !error && (
+        <Banner tone="error">
+          These picks are {scanAge} days old (scanned {scan?.scan_date}) and may no longer apply. The scanner
+          has not run since; it needs to run after each market close.
+        </Banner>
+      )}
 
       {error && (
         <Banner
@@ -83,6 +94,14 @@ export function BuyScanTab() {
       )}
     </section>
   )
+}
+
+/** Whole days from an ISO date (YYYY-MM-DD) to today's date in India. */
+function daysSince(isoDate: string): number {
+  const ist = new Date(Date.now() + 5.5 * 3600 * 1000)
+  const today = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate())
+  const [y, m, d] = isoDate.split('-').map(Number)
+  return Math.round((today - Date.UTC(y, m - 1, d)) / 86_400_000)
 }
 
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`

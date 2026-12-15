@@ -28,7 +28,13 @@ type KiteFeed struct {
 	ticker  *kiteticker.Ticker
 
 	lastTick time.Time // updated on every tick; used for staleness checks
+
+	weekAgo func(market.Exchange, string) float64 // optional: close five sessions ago
 }
+
+// SetWeekAgo supplies the close from five trading days ago, which Kite
+// ticks do not carry. Call before Run.
+func (k *KiteFeed) SetWeekAgo(fn func(market.Exchange, string) float64) { k.weekAgo = fn }
 
 func NewKiteFeed(apiKey, accessToken string, log *slog.Logger) *KiteFeed {
 	return &KiteFeed{
@@ -97,6 +103,9 @@ func (k *KiteFeed) Run(ctx context.Context, out chan<- market.Quote) error {
 		}
 		if len(tick.Depth.Sell) > 0 {
 			q.Ask = tick.Depth.Sell[0].Price
+		}
+		if k.weekAgo != nil {
+			q.WeekAgoClose = k.weekAgo(inst.Exchange, inst.Symbol)
 		}
 		if q.LTP <= 0 {
 			return // never traded (e.g. an idle bond series): nothing to record

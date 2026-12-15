@@ -31,6 +31,11 @@ const (
 	StreamMaxLen = 200_000
 )
 
+// KeyWeekAgo is one hash of "EXCHANGE:SYMBOL" → the close five trading days
+// before today. The scanner fills it from daily history; ingestion attaches
+// it to ticks from feeds (Kite) that carry no weekly context.
+const KeyWeekAgo = "market:weekago"
+
 // KeyQuote is the latest-quote hash for one instrument.
 func KeyQuote(exchange, instrument string) string {
 	return fmt.Sprintf("market:quote:%s:%s", exchange, instrument)

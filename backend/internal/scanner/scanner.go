@@ -13,11 +13,18 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/utkrusht/market-platform/backend/internal/ingest"
 )
 
 type Scanner struct {
+	// Redis, when set, receives each stock's week-ago close (see WeekAgoClose).
+	Redis *redis.Client
+	// WatchlistOnly scans just the stocks on a watchlist instead of every
+	// active NSE instrument (thousands of bond series and ETFs among them).
+	WatchlistOnly bool
+
 	db      *pgxpool.Pool
 	fetcher HistoryFetcher
 	log     *slog.Logger
@@ -65,6 +72,15 @@ func (s *Scanner) Run(ctx context.Context) error {
 		"ok", len(histories), "failed", len(symbols)-len(histories),
 		"took", time.Since(start).Round(time.Second))
 
+	if s.Redis != nil {
+		n, err := publishWeekAgo(ctx, s.Redis, "NSE", histories, time.Now())
+		if err != nil {
+			s.log.Error("publishing week-ago closes failed", "err", err)
+		} else {
+			s.log.Info("week-ago closes published", "stocks", n)
+		}
+	}
+
 	var results []*Result
 	for sym, h := range histories {
 		if r, ok := Evaluate(h, index, s.cfg); ok {
@@ -93,9 +109,14 @@ func (s *Scanner) Run(ctx context.Context) error {
 // loadUniverse returns active NSE stocks (symbol → instrument id),
 // excluding index instruments — you can't buy "NIFTY 50" as a stock.
 func (s *Scanner) loadUniverse(ctx context.Context) (map[string]int64, error) {
-	rows, err := s.db.Query(ctx, `
+	query := `
 		select symbol, id from instruments
-		where active and exchange = 'NSE'`)
+		where active and exchange = 'NSE'`
+	if s.WatchlistOnly {
+		query += `
+		  and exists (select 1 from watchlist_items wi where wi.instrument_id = instruments.id)`
+	}
+	rows, err := s.db.Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}

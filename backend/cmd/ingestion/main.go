@@ -69,6 +69,7 @@ func run() error {
 	defer rdb.Close()
 
 	var feed ingest.Feed
+	var weekAgo *ingest.WeekAgoCache // Kite only
 	var db *pgxpool.Pool
 	switch feedKind {
 	case "sim":
@@ -78,7 +79,10 @@ func run() error {
 		log.Warn("running with Yahoo Finance data (FEED=yahoo) — real but delayed, dev use only")
 		feed = ingest.NewYahooFeed(log, 5*time.Second)
 	default:
-		feed = ingest.NewKiteFeed(cfg.KiteAPIKey, cfg.KiteAccessToken, log)
+		kf := ingest.NewKiteFeed(cfg.KiteAPIKey, cfg.KiteAccessToken, log)
+		weekAgo = ingest.NewWeekAgoCache(rdb, log)
+		kf.SetWeekAgo(weekAgo.Get)
+		feed = kf
 	}
 
 	// Load the instrument universe from Supabase when a database is
@@ -103,6 +107,9 @@ func run() error {
 	quotes := make(chan market.Quote, 65536)
 	g, ctx := errgroup.WithContext(ctx)
 
+	if weekAgo != nil {
+		g.Go(func() error { return weekAgo.Run(ctx) })
+	}
 	g.Go(func() error { return feed.Run(ctx, quotes) })
 	g.Go(func() error { return pub.Run(ctx, quotes) })
 

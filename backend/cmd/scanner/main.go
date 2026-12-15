@@ -46,6 +46,16 @@ func run() error {
 	}
 	defer db.Close()
 
+	// Redis only receives the week-ago closes. If it is down, the scan itself
+	// (the buy picks) must still run.
+	rdb, err := platform.NewRedis(ctx, cfg.RedisURL)
+	if err != nil {
+		log.Warn("redis unavailable: week-ago closes will not be published", "err", err)
+		rdb = nil
+	} else {
+		defer rdb.Close()
+	}
+
 	sc := scanner.New(
 		db,
 		scanner.NewYahooHistory(),
@@ -54,7 +64,13 @@ func run() error {
 		envInt("SCANNER_TOP_N", 10),
 		envInt("SCANNER_WORKERS", 4),
 	)
-	log.Info("scan starting")
+	if rdb != nil {
+		sc.Redis = rdb
+	}
+	// SCANNER_UNIVERSE=all scans every active NSE instrument; the default is
+	// the watchlist (the stocks you actually follow).
+	sc.WatchlistOnly = os.Getenv("SCANNER_UNIVERSE") != "all"
+	log.Info("scan starting", "watchlist_only", sc.WatchlistOnly)
 	return sc.Run(ctx)
 }
 

@@ -40,7 +40,8 @@ export function BuyScanTab() {
       </div>
       <Banner>
         Strong stocks in an uptrend that just pulled back while selling volume dries up — ranked by
-        bounce-back score. Not investment advice; diversify across picks.
+        bounce-back score. Picks with F&amp;O contracts show a call: nearest expiry with about ten
+        days left, strike near price. Not investment advice; diversify across picks.
       </Banner>
 
       {error && (
@@ -81,6 +82,38 @@ export function BuyScanTab() {
         </p>
       )}
     </section>
+  )
+}
+
+const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+
+/** The call that goes with a pick, with the real rupee cost of one lot
+ *  when the live feed prices it. */
+function OptionLine({ pick }: { pick: ScanPick }) {
+  const o = pick.option
+  if (!o) return <span className="num-muted">No F&amp;O contracts</span>
+  return (
+    <span className="option-line">
+      <b className="option-name">
+        {pick.symbol} {o.strike.toLocaleString('en-IN')} {o.kind}
+      </b>
+      <span className="num-muted">
+        {o.expiry} · {o.days_to_expiry} days · lot {o.lot_size}
+      </span>
+      {o.priced && o.premium != null && o.cost_per_lot != null ? (
+        <span className="option-cost">
+          <span className="num-muted">
+            ₹{o.premium.toFixed(2)} × {o.lot_size}
+          </span>
+          <b>{rupees(o.cost_per_lot)}</b>
+        </span>
+      ) : (
+        <span className="option-cost unpriced">
+          <Icon name="plug" size={12} />
+          Cost needs live feed
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -135,6 +168,12 @@ const columns: Column<ScanPick>[] = [
         {p.metrics.rsi2 != null ? p.metrics.rsi2.toFixed(0) : '—'}
       </span>
     ),
+  },
+  {
+    key: 'option',
+    header: 'Option idea',
+    mobile: 'full',
+    render: (p) => <OptionLine pick={p} />,
   },
   {
     key: 'reasons',

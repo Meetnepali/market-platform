@@ -6,6 +6,7 @@ import { useSignals } from './hooks/useSignals'
 import { useQuotes } from './hooks/useQuotes'
 import { StockDetail } from './components/StockDetail'
 import { FnoTab } from './components/FnoTab'
+import { FnoSignalsTab } from './components/FnoSignalsTab'
 import { BuyScanTab } from './components/BuyScanTab'
 import { DataTable, type Column } from './components/DataTable'
 import { Icon } from './components/Icon'
@@ -181,6 +182,7 @@ function Dashboard({ email }: { email: string }) {
   const signals = useSignals(symbolById)
   const [section, setSection] = useState<Section>('equity')
   const [equityTab, setEquityTab] = useState<EquityTab>('watchlist')
+  const [fnoTab, setFnoTab] = useState<'signals' | 'contracts'>('signals')
 
   const buySignals = useMemo(
     () => signals.filter((s) => s.signal_type.startsWith('BUY')),
@@ -266,7 +268,22 @@ function Dashboard({ email }: { email: string }) {
           </>
         )}
 
-        {section === 'fno' && <FnoTab quotes={quotes} />}
+        {section === 'fno' && (
+          <>
+            <nav className="tabs">
+              {(['signals', 'contracts'] as const).map((t) => (
+                <button
+                  key={t}
+                  className={fnoTab === t ? 'tab active' : 'tab'}
+                  onClick={() => setFnoTab(t)}
+                >
+                  {t === 'signals' ? 'Signals' : 'Contracts'}
+                </button>
+              ))}
+            </nav>
+            {fnoTab === 'signals' ? <FnoSignalsTab /> : <FnoTab quotes={quotes} />}
+          </>
+        )}
       </main>
     </>
   )

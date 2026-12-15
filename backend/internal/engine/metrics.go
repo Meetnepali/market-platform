@@ -14,6 +14,9 @@ type rollingState struct {
 
 	prevDayHigh float64 // loaded from candles/instrument metadata at boot
 	prevDayLow  float64
+
+	oiBase    int64  // first open interest seen on oiBaseDay (derivatives)
+	oiBaseDay string // IST date oiBase belongs to
 }
 
 const (

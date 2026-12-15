@@ -55,6 +55,22 @@ func KeyLastSignalPrice(strategyID, instrument, signalType string) string {
 	return fmt.Sprintf("signal:lastprice:%s:%s:%s", strategyID, instrument, signalType)
 }
 
+// KeyOIBase holds a contract's first open-interest reading of the day, the
+// baseline its "OI change" is measured against. Survives engine restarts.
+func KeyOIBase(instrument, day string) string {
+	return fmt.Sprintf("fno:oibase:%s:%s", day, instrument)
+}
+
+// KeyFnoCooldown debounces F&O signals per contract and signal type.
+func KeyFnoCooldown(instrument, signalType string) string {
+	return fmt.Sprintf("fno:cooldown:%s:%s", instrument, signalType)
+}
+
+// KeyLadder holds the latest strike-ladder summaries for one underlying.
+func KeyLadder(underlying string) string {
+	return fmt.Sprintf("fno:ladder:%s", underlying)
+}
+
 // NewRedis connects and pings with a bounded timeout.
 func NewRedis(ctx context.Context, url string) (*redis.Client, error) {
 	opt, err := redis.ParseURL(url)

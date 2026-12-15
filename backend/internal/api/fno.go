@@ -10,8 +10,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/utkrusht/market-platform/backend/internal/fno"
 	"github.com/utkrusht/market-platform/backend/internal/ingest"
 	"github.com/utkrusht/market-platform/backend/internal/market"
+	"github.com/utkrusht/market-platform/backend/internal/platform"
 )
 
 // ── Price history proxy (candlestick charts) ────────────────────────
@@ -212,4 +214,67 @@ func (s *Server) handleFnoContracts(w http.ResponseWriter, r *http.Request) {
 		"futures":           futures,
 		"options_by_expiry": optionsByExpiry,
 	})
+}
+
+// ── F&O signals and ladder reads ────────────────────────────────────
+//
+// GET /api/fno/signals?underlying=NIFTY&limit=50
+//     Open-interest buildup reads, newest first.
+// GET /api/fno/{underlying}/ladder
+//     Call/put open interest per expiry across the watched strikes.
+
+type fnoSignal struct {
+	ID         string          `json:"id"`
+	Symbol     string          `json:"symbol"`
+	Underlying string          `json:"underlying"`
+	Kind       string          `json:"kind"`
+	SignalType string          `json:"signal_type"`
+	Bias       string          `json:"bias"`
+	Score      float64         `json:"score"`
+	Price      float64         `json:"price"`
+	Reasons    json.RawMessage `json:"reasons"`
+	Metrics    json.RawMessage `json:"metrics"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
+
+func (s *Server) handleFnoSignals(w http.ResponseWriter, r *http.Request) {
+	limit := clampInt(r.URL.Query().Get("limit"), 50, 500)
+	underlying := strings.ToUpper(r.URL.Query().Get("underlying"))
+
+	rows, err := s.db.Query(r.Context(), `
+		select id, symbol, underlying, kind, signal_type, bias, score,
+		       coalesce(price, 0), reasons_json, metrics_json, created_at
+		from fno_signals
+		where $1 = '' or underlying = $1
+		order by created_at desc
+		limit $2`, underlying, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	defer rows.Close()
+
+	out := []fnoSignal{}
+	for rows.Next() {
+		var g fnoSignal
+		if err := rows.Scan(&g.ID, &g.Symbol, &g.Underlying, &g.Kind, &g.SignalType, &g.Bias,
+			&g.Score, &g.Price, &g.Reasons, &g.Metrics, &g.CreatedAt); err != nil {
+			writeErr(w, http.StatusInternalServerError, "scan failed")
+			return
+		}
+		out = append(out, g)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleFnoLadder(w http.ResponseWriter, r *http.Request) {
+	underlying := strings.ToUpper(chi.URLParam(r, "underlying"))
+	raw, err := s.rdb.Get(r.Context(), platform.KeyLadder(underlying)).Bytes()
+	if err != nil {
+		// Nothing streaming for this underlying (no live F&O feed).
+		writeJSON(w, http.StatusOK, []fno.LadderRead{})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(raw)
 }

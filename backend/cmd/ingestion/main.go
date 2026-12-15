@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/utkrusht/market-platform/backend/internal/config"
@@ -18,6 +19,9 @@ import (
 	"github.com/utkrusht/market-platform/backend/internal/market"
 	"github.com/utkrusht/market-platform/backend/internal/platform"
 )
+
+// fnoRefreshEvery is how often the F&O strike window is re-centred.
+const fnoRefreshEvery = 5 * time.Minute
 
 func main() {
 	if err := run(); err != nil && err != context.Canceled {
@@ -39,6 +43,8 @@ func run() error {
 	//   sim             — random-walk generator, fully offline
 	feedKind := os.Getenv("FEED")
 	simMode := feedKind == "sim"
+	// Only the Kite feed can price derivatives; sim and yahoo cannot.
+	withFno := feedKind == "kite" || feedKind == ""
 
 	if feedKind == "kite" || feedKind == "" {
 		if err := cfg.Require(map[string]string{
@@ -83,7 +89,7 @@ func run() error {
 		defer db.Close()
 		// Initial subscription = every active instrument referenced by an
 		// enabled strategy or a watchlist.
-		if err := subscribeActive(ctx, db, feed, log); err != nil {
+		if err := subscribeActive(ctx, db, rdb, feed, withFno, log); err != nil {
 			return err
 		}
 	}
@@ -106,8 +112,28 @@ func run() error {
 				case <-ctx.Done():
 					return ctx.Err()
 				case <-ch:
-					if err := subscribeActive(ctx, db, feed, log); err != nil {
+					if err := subscribeActive(ctx, db, rdb, feed, withFno, log); err != nil {
 						log.Error("resubscribe failed", "err", err)
+					}
+				}
+			}
+		})
+	}
+
+	// The F&O strike window is centred on the live price, so re-centre it
+	// as the market moves. Also picks up spot prices that were not yet in
+	// Redis at boot.
+	if db != nil && withFno {
+		g.Go(func() error {
+			t := time.NewTicker(fnoRefreshEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-t.C:
+					if err := subscribeActive(ctx, db, rdb, feed, withFno, log); err != nil {
+						log.Error("fno refresh failed", "err", err)
 					}
 				}
 			}
@@ -120,7 +146,7 @@ func run() error {
 
 // subscribeActive loads the active instrument universe from Supabase and
 // pushes it to the feed adapter.
-func subscribeActive(ctx context.Context, db *pgxpool.Pool, feed ingest.Feed, log *slog.Logger) error {
+func subscribeActive(ctx context.Context, db *pgxpool.Pool, rdb *redis.Client, feed ingest.Feed, withFno bool, log *slog.Logger) error {
 	rows, err := db.Query(ctx, `
 		select distinct i.id, i.exchange, i.symbol, coalesce(i.provider_token, 0)
 		from instruments i
@@ -149,6 +175,15 @@ func subscribeActive(ctx context.Context, db *pgxpool.Pool, feed ingest.Feed, lo
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	if withFno {
+		fno, err := ingest.LoadFnoUniverse(ctx, db, rdb, len(universe), log)
+		if err != nil {
+			// Shares keep streaming even if the F&O rules cannot be read.
+			log.Error("load fno universe failed", "err", err)
+		}
+		universe = append(universe, fno...)
+		log.Info("fno contracts selected", "count", len(fno))
 	}
 	log.Info("instrument universe loaded", "count", len(universe))
 	return feed.Subscribe(universe)

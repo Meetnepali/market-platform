@@ -86,6 +86,9 @@ func (k *KiteFeed) Run(ctx context.Context, out chan<- market.Quote) error {
 			Low:             tick.OHLC.Low,
 			PrevClose:       tick.OHLC.Close,
 			Volume:          int64(tick.VolumeTraded),
+			OI:              int64(tick.OI),
+			OIDayHigh:       int64(tick.OIDayHigh),
+			OIDayLow:        int64(tick.OIDayLow),
 			EventTime:       tick.Timestamp.Time,
 			IngestTime:      time.Now(),
 		}

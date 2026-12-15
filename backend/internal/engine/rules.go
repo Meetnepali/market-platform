@@ -23,6 +23,14 @@ var validMetrics = map[string]bool{
 	"gap_percent":          true,
 	"sma_20":               true,
 	"rsi_14":               true,
+
+	// F&O words — only defined for derivative contracts (see internal/fno).
+	"days_to_expiry":            true, // calendar days until the contract expires
+	"moneyness_pct":             true, // % in the money (negative = out of the money)
+	"oi":                        true, // open interest, in units
+	"oi_change_percent":         true, // vs. the first reading seen today
+	"premium_change_percent":    true, // the option's own move today
+	"underlying_change_percent": true, // the share or index's move today
 }
 
 var validOps = map[string]bool{">": true, ">=": true, "<": true, "<=": true, "==": true}

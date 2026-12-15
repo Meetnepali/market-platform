@@ -28,13 +28,19 @@ type Idea struct {
 // PickCall chooses the call to pair with a bullish stock pick: the nearest
 // expiry with at least minDays left, and the strike closest to spot.
 func PickCall(contracts []Info, spot float64, now time.Time, minDays int) (Info, bool) {
+	return PickOption(contracts, "CE", spot, now, minDays)
+}
+
+// PickOption is PickCall for either side: kind is "CE" (bet on a rise) or
+// "PE" (bet on a fall).
+func PickOption(contracts []Info, kind string, spot float64, now time.Time, minDays int) (Info, bool) {
 	if spot <= 0 {
 		return Info{}, false
 	}
 	var best Info
 	found := false
 	for _, c := range contracts {
-		if c.Kind != "CE" || c.Strike <= 0 || DaysToExpiry(c.Expiry, now) < minDays {
+		if c.Kind != kind || c.Strike <= 0 || DaysToExpiry(c.Expiry, now) < minDays {
 			continue
 		}
 		switch {

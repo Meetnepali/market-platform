@@ -98,6 +98,9 @@ func (k *KiteFeed) Run(ctx context.Context, out chan<- market.Quote) error {
 		if len(tick.Depth.Sell) > 0 {
 			q.Ask = tick.Depth.Sell[0].Price
 		}
+		if q.LTP <= 0 {
+			return // never traded (e.g. an idle bond series): nothing to record
+		}
 		if err := q.Validate(); err != nil {
 			k.log.Warn("dropping invalid tick", "instrument", inst.Symbol, "err", err)
 			return
@@ -120,19 +123,49 @@ func (k *KiteFeed) Run(ctx context.Context, out chan<- market.Quote) error {
 	return ctx.Err()
 }
 
+// subscribeBatch is how many tokens go into one subscribe message. One
+// message for thousands of tokens is rejected by the broker ("Message too
+// big"), so large sets are sent in slices.
+const subscribeBatch = 500
+
+// Chunk splits tokens into slices of at most n.
+func Chunk(tokens []uint32, n int) [][]uint32 {
+	var out [][]uint32
+	for n > 0 && len(tokens) > 0 {
+		end := min(n, len(tokens))
+		out = append(out, tokens[:end])
+		tokens = tokens[end:]
+	}
+	return out
+}
+
 // Subscribe replaces the active instrument set (called at boot and on
-// market:resubscribe notifications).
+// market:resubscribe notifications). Tokens that left the set are
+// unsubscribed so the F&O window can move without filling the broker's
+// per-connection limit.
 func (k *KiteFeed) Subscribe(instruments []Instrument) error {
 	k.mu.Lock()
+	old := k.byToken
 	k.byToken = make(map[uint32]Instrument, len(instruments))
 	for _, in := range instruments {
 		k.byToken[in.Token] = in
+	}
+	var removed []uint32
+	for tok := range old {
+		if _, still := k.byToken[tok]; !still {
+			removed = append(removed, tok)
+		}
 	}
 	k.mu.Unlock()
 
 	k.mu.RLock()
 	defer k.mu.RUnlock()
 	if k.ticker != nil {
+		for _, batch := range Chunk(removed, subscribeBatch) {
+			if err := k.ticker.Unsubscribe(batch); err != nil {
+				k.log.Error("unsubscribe failed", "err", err)
+			}
+		}
 		k.resubscribeLocked()
 	}
 	return nil
@@ -146,13 +179,15 @@ func (k *KiteFeed) resubscribeLocked() {
 	if len(tokens) == 0 {
 		return
 	}
-	if err := k.ticker.Subscribe(tokens); err != nil {
-		k.log.Error("subscribe failed", "err", err)
-		return
-	}
-	// Full mode gives OHLC + depth, which the rule engine needs.
-	if err := k.ticker.SetMode(kiteticker.ModeFull, tokens); err != nil {
-		k.log.Error("set mode failed", "err", err)
+	for _, batch := range Chunk(tokens, subscribeBatch) {
+		if err := k.ticker.Subscribe(batch); err != nil {
+			k.log.Error("subscribe failed", "err", err)
+			return
+		}
+		// Full mode gives OHLC + depth + open interest, which the rule engine needs.
+		if err := k.ticker.SetMode(kiteticker.ModeFull, batch); err != nil {
+			k.log.Error("set mode failed", "err", err)
+		}
 	}
 	k.log.Info("subscribed", "instruments", len(tokens))
 }

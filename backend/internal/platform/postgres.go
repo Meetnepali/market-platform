@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -17,6 +18,12 @@ func NewPostgres(ctx context.Context, databaseURL string) (*pgxpool.Pool, error)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
+	// Supavisor in transaction mode (port 6543) hands a different backend
+	// to each statement, so pgx's default named prepared-statement cache
+	// collides ("prepared statement ... already exists") under concurrent
+	// requests. Describe-caching uses unnamed statements and is safe on
+	// both pooled and direct connections.
+	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
 	cfg.MaxConns = 10
 	cfg.MinConns = 1
 	cfg.MaxConnLifetime = 30 * time.Minute

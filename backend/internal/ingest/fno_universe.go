@@ -10,13 +10,19 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/utkrusht/market-platform/backend/internal/fno"
 	"github.com/utkrusht/market-platform/backend/internal/market"
 	"github.com/utkrusht/market-platform/backend/internal/platform"
 )
 
-// MaxSubscriptions is Kite's per-connection limit. The F&O selector stops
-// adding contracts once the total universe would exceed it, rather than
-// letting the broker reject the whole subscription.
+// istZone is the market's clock: a contract that expired today in India is
+// gone, whatever timezone the server runs in.
+var istZone = time.FixedZone("IST", 5*3600+1800)
+
+// MaxSubscriptions is how many instruments we stream at once. Kite's client
+// rejects more than 4,000 per connection (and documents 3,000), so this
+// stays at the documented figure. The universe is built to fit under it
+// rather than letting the broker reject the whole subscription.
 const MaxSubscriptions = 3000
 
 // WatchRule says which contracts to stream for one underlying. Rows come
@@ -26,6 +32,10 @@ type WatchRule struct {
 	Expiries        int  // nearest N option expiries
 	StrikesEachSide int  // strikes either side of the at-the-money strike
 	IncludeFuture   bool // nearest future
+	// PlanDays: also stream the first expiry with at least this many days
+	// left when the nearest ones are all closer. That is the expiry a trade
+	// plan buys (fno.MinIdeaDays), so it must always have live prices.
+	PlanDays int
 }
 
 // Contract is one row of the derivative contract master.
@@ -76,13 +86,32 @@ func SelectContracts(all []Contract, spot float64, rule WatchRule, today time.Ti
 			expirySet[dateOnly(c.Expiry)] = true
 		}
 	}
-	expiries := make([]time.Time, 0, len(expirySet))
+	byDate := make([]time.Time, 0, len(expirySet))
 	for e := range expirySet {
-		expiries = append(expiries, e)
+		byDate = append(byDate, e)
 	}
-	sort.Slice(expiries, func(i, j int) bool { return expiries[i].Before(expiries[j]) })
+	sort.Slice(byDate, func(i, j int) bool { return byDate[i].Before(byDate[j]) })
+	expiries := byDate
 	if len(expiries) > rule.Expiries {
-		expiries = expiries[:rule.Expiries]
+		expiries = byDate[:rule.Expiries]
+	}
+	if rule.PlanDays > 0 {
+		daysLeft := func(e time.Time) int { return int(e.Sub(today).Hours() / 24) }
+		covered := false
+		for _, e := range expiries {
+			if daysLeft(e) >= rule.PlanDays {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			for _, e := range byDate {
+				if daysLeft(e) >= rule.PlanDays {
+					expiries = append(append([]time.Time{}, expiries...), e)
+					break
+				}
+			}
+		}
 	}
 
 	for _, exp := range expiries {
@@ -159,11 +188,12 @@ func LoadFnoUniverse(ctx context.Context, db *pgxpool.Pool, rdb *redis.Client, b
 		if err != nil {
 			return nil, err
 		}
+		r.PlanDays = fno.MinIdeaDays
 		spot := latestSpot(ctx, rdb, r.Underlying)
 		if spot <= 0 {
 			log.Warn("no spot price yet; subscribing future only", "underlying", r.Underlying)
 		}
-		for _, c := range SelectContracts(contracts, spot, r, time.Now()) {
+		for _, c := range SelectContracts(contracts, spot, r, time.Now().In(istZone)) {
 			if len(out) >= budget {
 				log.Warn("subscription cap reached; skipping remaining contracts",
 					"underlying", r.Underlying, "cap", MaxSubscriptions)
@@ -180,7 +210,7 @@ func loadContracts(ctx context.Context, db *pgxpool.Pool, underlying string) ([]
 		select id, exchange, symbol, provider_token, kind, expiry, coalesce(strike, 0)
 		from instruments
 		where underlying = $1 and kind in ('FUT','CE','PE')
-		  and active and provider_token is not null and expiry >= current_date`, underlying)
+		  and active and provider_token is not null and expiry >= (now() at time zone 'Asia/Kolkata')::date`, underlying)
 	if err != nil {
 		return nil, err
 	}

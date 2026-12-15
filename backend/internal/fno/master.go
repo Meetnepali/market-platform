@@ -65,7 +65,7 @@ func LoadInfos(ctx context.Context, db *pgxpool.Pool, underlyings []string, kind
 	rows, err := db.Query(ctx, `
 		select id, symbol, underlying, kind, expiry, coalesce(strike, 0), coalesce(lot_size, 0)
 		from instruments
-		where active and kind = any($1) and expiry >= current_date
+		where active and kind = any($1) and expiry >= (now() at time zone 'Asia/Kolkata')::date
 		  and underlying is not null
 		  and (coalesce(cardinality($2::text[]), 0) = 0 or underlying = any($2))`, kinds, underlyings)
 	if err != nil {

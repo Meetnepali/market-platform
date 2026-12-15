@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -148,7 +149,7 @@ func (s *Server) handleFnoUnderlyings(w http.ResponseWriter, r *http.Request) {
 		       count(*) filter (where kind = 'FUT') as futures,
 		       count(*) filter (where kind in ('CE','PE')) as options
 		from instruments
-		where kind in ('FUT','CE','PE') and active and expiry >= current_date
+		where kind in ('FUT','CE','PE') and active and expiry >= (now() at time zone 'Asia/Kolkata')::date
 		group by underlying
 		order by options desc, underlying
 		limit 100`)
@@ -169,6 +170,11 @@ func (s *Server) handleFnoUnderlyings(w http.ResponseWriter, r *http.Request) {
 			out = append(out, x)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		s.log.Error("fno underlyings failed", "err", err)
+		writeErr(w, http.StatusInternalServerError, "query failed")
+		return
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -179,7 +185,7 @@ func (s *Server) handleFnoContracts(w http.ResponseWriter, r *http.Request) {
 		select symbol, kind, expiry, coalesce(strike, 0), coalesce(lot_size, 0)
 		from instruments
 		where underlying = $1 and kind in ('FUT','CE','PE')
-		  and active and expiry >= current_date
+		  and active and expiry >= (now() at time zone 'Asia/Kolkata')::date
 		order by expiry, kind, strike`, underlying)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "query failed")
@@ -208,6 +214,12 @@ func (s *Server) handleFnoContracts(w http.ResponseWriter, r *http.Request) {
 		} else {
 			optionsByExpiry[c.Expiry] = append(optionsByExpiry[c.Expiry], c)
 		}
+	}
+	// A dropped query must be an error, never an empty contract list.
+	if err := rows.Err(); err != nil {
+		s.log.Error("fno contracts failed", "underlying", underlying, "err", err)
+		writeErr(w, http.StatusInternalServerError, "query failed")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"underlying":        underlying,
@@ -264,6 +276,11 @@ func (s *Server) handleFnoSignals(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, g)
 	}
+	if err := rows.Err(); err != nil {
+		s.log.Error("fno signals failed", "err", err)
+		writeErr(w, http.StatusInternalServerError, "query failed")
+		return
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -277,4 +294,118 @@ func (s *Server) handleFnoLadder(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(raw)
+}
+
+// ── Trade plan ──────────────────────────────────────────────────────
+//
+// GET /api/fno/{underlying}/plan?bias=bullish|bearish
+//
+// Works a buy-side option trade through to rupees from live data: which
+// contract, the price to pay, cost per lot, breakeven, target, stop, and
+// profit and loss per lot. Without ?bias it follows the latest open-interest
+// signal for that underlying.
+
+func (s *Server) handleFnoPlan(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	underlying := strings.ToUpper(chi.URLParam(r, "underlying"))
+
+	var bullish bool
+	switch strings.ToLower(r.URL.Query().Get("bias")) {
+	case "bullish":
+		bullish = true
+	case "bearish":
+	case "":
+		var bias string
+		err := s.db.QueryRow(ctx, `
+			select bias from fno_signals where underlying = $1
+			order by created_at desc limit 1`, underlying).Scan(&bias)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "no signal yet for "+underlying+"; pass ?bias=bullish or ?bias=bearish")
+			return
+		}
+		bullish = bias == "BULLISH"
+	default:
+		writeErr(w, http.StatusBadRequest, "bias must be bullish or bearish")
+		return
+	}
+
+	unavailable := func(reason string) {
+		writeJSON(w, http.StatusOK, map[string]any{"available": false, "reason": reason})
+	}
+
+	spotEx, spotSym := market.SpotRef(underlying)
+	spot := s.latestLTP(ctx, spotEx, spotSym)
+	if spot <= 0 {
+		unavailable("no live price for " + spotSym + " yet")
+		return
+	}
+
+	kind := "PE"
+	if bullish {
+		kind = "CE"
+	}
+	infos, err := fno.LoadInfos(ctx, s.db, []string{underlying}, []string{kind})
+	if err != nil {
+		s.log.Error("plan contracts failed", "underlying", underlying, "err", err)
+		writeErr(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	now := time.Now()
+	cfg := fno.DefaultPlanConfig()
+	contract, ok := fno.PickOption(infos, kind, spot, now, cfg.MinDays)
+	if !ok {
+		unavailable(fmt.Sprintf("no %s contract for %s with %d+ days left", kind, underlying, cfg.MinDays))
+		return
+	}
+
+	// Pay the ask when there is one, otherwise the last price.
+	var entry float64
+	if raw, err := s.rdb.Get(ctx, platform.KeyQuote(string(market.DerivExchange(underlying)), contract.Symbol)).Bytes(); err == nil {
+		var q market.Quote
+		if q.UnmarshalBinary(raw) == nil {
+			entry = q.Ask
+			if entry <= 0 {
+				entry = q.LTP
+			}
+		}
+	}
+
+	plan := fno.BuildPlan(fno.PlanInput{
+		Underlying: underlying, Bullish: bullish, Spot: spot,
+		Contract: contract, Entry: entry, Ladder: s.ladderFor(ctx, underlying, contract.Expiry), Now: now,
+	}, cfg)
+	writeJSON(w, http.StatusOK, map[string]any{"available": true, "plan": plan})
+}
+
+// latestLTP reads an instrument's last price from Redis; 0 if not streaming.
+func (s *Server) latestLTP(ctx context.Context, ex market.Exchange, symbol string) float64 {
+	raw, err := s.rdb.Get(ctx, platform.KeyQuote(string(ex), symbol)).Bytes()
+	if err != nil {
+		return 0
+	}
+	var q market.Quote
+	if q.UnmarshalBinary(raw) != nil {
+		return 0
+	}
+	return q.LTP
+}
+
+// ladderFor returns the strike-ladder read for one expiry, or nil when the
+// engine has not published one.
+func (s *Server) ladderFor(ctx context.Context, underlying string, expiry time.Time) *fno.LadderRead {
+	raw, err := s.rdb.Get(ctx, platform.KeyLadder(underlying)).Bytes()
+	if err != nil {
+		return nil
+	}
+	var reads []fno.LadderRead
+	if json.Unmarshal(raw, &reads) != nil {
+		return nil
+	}
+	want := expiry.Format("2006-01-02")
+	for i := range reads {
+		if reads[i].Expiry == want {
+			return &reads[i]
+		}
+	}
+	return nil
 }

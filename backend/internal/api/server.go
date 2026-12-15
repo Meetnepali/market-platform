@@ -57,6 +57,7 @@ func (s *Server) Router(corsOrigin string) http.Handler {
 			r.Get("/fno/signals", s.handleFnoSignals)
 			r.Get("/fno/{underlying}", s.handleFnoContracts)
 			r.Get("/fno/{underlying}/ladder", s.handleFnoLadder)
+			r.Get("/fno/{underlying}/plan", s.handleFnoPlan)
 			r.Get("/candles/{symbol}", s.handleGetCandles)
 			r.Get("/signals", s.handleListSignals)
 			r.Get("/scans/latest", s.handleLatestScan)

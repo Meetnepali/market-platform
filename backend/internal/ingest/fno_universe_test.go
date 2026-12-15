@@ -106,3 +106,44 @@ func TestSelectContracts_WindowClampsAtLadderEdge(t *testing.T) {
 		t.Errorf("strikes = %d, want 3", len(strikes))
 	}
 }
+
+func TestSelectContracts_AlsoStreamsTheExpiryAPlanWouldBuy(t *testing.T) {
+	// Weekly expiries 2 and 9 days out, then a monthly 16 days out. The two
+	// nearest are both under 10 days, so without PlanDays the monthly — the
+	// contract a trade plan picks — would have no live price.
+	var all []Contract
+	all = append(all, ladder("2026-12-17", 84000, 85000, 100)...)
+	all = append(all, ladder("2026-12-24", 84000, 85000, 100)...)
+	all = append(all, ladder("2026-12-31", 84000, 85000, 100)...)
+	today := day("2026-12-15")
+
+	expiriesOf := func(cs []Contract) map[string]bool {
+		m := map[string]bool{}
+		for _, c := range cs {
+			m[c.Expiry.Format("2006-01-02")] = true
+		}
+		return m
+	}
+
+	without := expiriesOf(SelectContracts(all, 84460, WatchRule{Expiries: 2, StrikesEachSide: 3}, today))
+	if len(without) != 2 || without["2026-12-31"] {
+		t.Fatalf("baseline should be the two nearest only: %v", without)
+	}
+	with := expiriesOf(SelectContracts(all, 84460, WatchRule{Expiries: 2, StrikesEachSide: 3, PlanDays: 10}, today))
+	if len(with) != 3 || !with["2026-12-31"] {
+		t.Fatalf("plan expiry missing: %v", with)
+	}
+
+	// Already covered (an expiry in the window has >= PlanDays left): no extra.
+	far := append(ladder("2026-12-29", 84000, 85000, 100), ladder("2027-01-05", 84000, 85000, 100)...)
+	got := expiriesOf(SelectContracts(far, 84460, WatchRule{Expiries: 2, StrikesEachSide: 3, PlanDays: 10}, today))
+	if len(got) != 2 {
+		t.Errorf("should not add an expiry when already covered: %v", got)
+	}
+
+	// Nothing has enough life: nothing extra to add, and no failure.
+	near := ladder("2026-12-17", 84000, 85000, 100)
+	if got := expiriesOf(SelectContracts(near, 84460, WatchRule{Expiries: 2, StrikesEachSide: 3, PlanDays: 10}, today)); len(got) != 1 {
+		t.Errorf("only one expiry exists: %v", got)
+	}
+}

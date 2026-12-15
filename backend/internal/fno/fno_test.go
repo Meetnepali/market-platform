@@ -250,3 +250,122 @@ func TestNewIdeaCost(t *testing.T) {
 		t.Errorf("%+v", unpriced)
 	}
 }
+
+func TestBuildPlan_BullishWithOIWall(t *testing.T) {
+	in := PlanInput{
+		Underlying: "NIFTY", Bullish: true, Spot: 25000, Entry: 150, Now: now,
+		Contract: Info{Symbol: "NIFTY26DEC25000CE", Kind: "CE", Strike: 25000, Expiry: d("2026-12-29"), LotSize: 65},
+		Ladder:   &LadderRead{MaxCallStrike: 25200, MaxPutStrike: 24800},
+	}
+	p := BuildPlan(in, DefaultPlanConfig())
+	// delta 0.5, move 200 → target premium 250; stop 150×0.7=105.
+	checks := map[string][2]float64{
+		"cost/lot":   {p.CostPerLot, 9750},
+		"breakeven":  {p.BreakevenAtExpiry, 25150},
+		"breakeven%": {p.BreakevenMovePct, 0.6},
+		"target":     {p.TargetUnderlying, 25200},
+		"targetPrem": {p.TargetPremium, 250},
+		"profit/lot": {p.ProfitPerLot, 6500},
+		"return%":    {p.ReturnAtTargetPc, 66.67},
+		"stop":       {p.StopPremium, 105},
+		"loss/lot":   {p.LossPerLot, 2925},
+		"rewardRisk": {p.RewardRisk, 2.22},
+	}
+	for name, c := range checks {
+		if !near(c[0], c[1]) {
+			t.Errorf("%s = %v, want %v", name, c[0], c[1])
+		}
+	}
+	if p.Verdict != "TAKE" || !p.Priced || p.Bias != "BULLISH" {
+		t.Errorf("verdict/priced/bias: %+v", p)
+	}
+}
+
+func TestBuildPlan_BearishUsesPutWall(t *testing.T) {
+	in := PlanInput{
+		Underlying: "NIFTY", Bullish: false, Spot: 25000, Entry: 140, Now: now,
+		Contract: Info{Symbol: "NIFTY26DEC25000PE", Kind: "PE", Strike: 25000, Expiry: d("2026-12-29"), LotSize: 65},
+		Ladder:   &LadderRead{MaxCallStrike: 25200, MaxPutStrike: 24800},
+	}
+	p := BuildPlan(in, DefaultPlanConfig())
+	if !near(p.TargetUnderlying, 24800) || !near(p.TargetPremium, 240) || !near(p.ProfitPerLot, 6500) {
+		t.Errorf("target side wrong: %+v", p)
+	}
+	if !near(p.BreakevenAtExpiry, 24860) || !near(p.LossPerLot, 2730) || !near(p.RewardRisk, 2.38) {
+		t.Errorf("put maths wrong: %+v", p)
+	}
+	// Put loses 42 at delta 0.5 → the underlying rises 84 to hit the stop.
+	if !near(p.StopUnderlying, 25084) {
+		t.Errorf("put stop level = %v, want 25084", p.StopUnderlying)
+	}
+}
+
+func TestBuildPlan_FallsBackToPercentMove(t *testing.T) {
+	base := PlanInput{
+		Underlying: "NIFTY", Bullish: true, Spot: 25000, Entry: 150, Now: now,
+		Contract: Info{Kind: "CE", Strike: 25000, Expiry: d("2026-12-29"), LotSize: 65},
+	}
+	p := BuildPlan(base, DefaultPlanConfig()) // no ladder: 1% = 250 points
+	if !near(p.TargetUnderlying, 25250) || !near(p.TargetPremium, 275) {
+		t.Errorf("no ladder: %+v", p)
+	}
+	// A wall only 0.08% away is too close to be a target.
+	base.Ladder = &LadderRead{MaxCallStrike: 25020}
+	if p := BuildPlan(base, DefaultPlanConfig()); !near(p.TargetUnderlying, 25250) {
+		t.Errorf("too-close wall used: %v", p.TargetUnderlying)
+	}
+	// A wall on the wrong side of spot is ignored.
+	base.Ladder = &LadderRead{MaxCallStrike: 24800}
+	if p := BuildPlan(base, DefaultPlanConfig()); !near(p.TargetUnderlying, 25250) {
+		t.Errorf("behind-spot wall used: %v", p.TargetUnderlying)
+	}
+}
+
+func TestBuildPlan_SkipsPoorRewardAndUnpriced(t *testing.T) {
+	// Expensive option: gains 0.5 × 250 = 125 on 400 risked 120 → 1.04x.
+	p := BuildPlan(PlanInput{
+		Underlying: "NIFTY", Bullish: true, Spot: 25000, Entry: 400, Now: now,
+		Contract: Info{Kind: "CE", Strike: 25000, Expiry: d("2026-12-29"), LotSize: 65},
+	}, DefaultPlanConfig())
+	if p.Verdict != "SKIP" || !near(p.RewardRisk, 1.04) {
+		t.Errorf("poor reward should skip: %+v", p)
+	}
+	u := BuildPlan(PlanInput{Underlying: "NIFTY", Bullish: true, Spot: 25000, Now: now,
+		Contract: Info{Symbol: "X", Kind: "CE", Strike: 25000, Expiry: d("2026-12-29"), LotSize: 65}}, DefaultPlanConfig())
+	if u.Priced || u.Verdict != "SKIP" || u.CostPerLot != 0 {
+		t.Errorf("unpriced plan: %+v", u)
+	}
+	// Still gives the chart a direction: 1% target (250) and a stop sized so
+	// the trade would clear 1.5x: 25000 - 250/1.5.
+	if !near(u.TargetUnderlying, 25250) || !near(u.StopUnderlying, 24833.33) {
+		t.Errorf("levels-only plan: target %v stop %v", u.TargetUnderlying, u.StopUnderlying)
+	}
+	// With no spot at all there is nothing to draw.
+	if n := BuildPlan(PlanInput{Underlying: "NIFTY", Bullish: true, Now: now,
+		Contract: Info{Kind: "CE", Strike: 25000, Expiry: d("2026-12-29"), LotSize: 65}}, DefaultPlanConfig()); n.TargetUnderlying != 0 || n.Verdict != "SKIP" {
+		t.Errorf("no-spot plan: %+v", n)
+	}
+}
+
+func TestBuildPlan_ITMOptionUsesHigherDelta(t *testing.T) {
+	// (25000-24500)/24500 = 2.0408% in the money → delta 0.5+0.2041 = 0.7041;
+	// target 250 points away → 600 + 0.7041×250 = 776.02.
+	p := BuildPlan(PlanInput{
+		Underlying: "NIFTY", Bullish: true, Spot: 25000, Entry: 600, Now: now,
+		Contract: Info{Kind: "CE", Strike: 24500, Expiry: d("2026-12-29"), LotSize: 65},
+	}, DefaultPlanConfig())
+	if math.Abs(p.TargetPremium-776.02) > 0.006 {
+		t.Errorf("target premium = %v", p.TargetPremium)
+	}
+}
+
+func TestPickOptionPut(t *testing.T) {
+	cs := []Info{
+		{Kind: "CE", Strike: 100, Expiry: d("2026-12-29")},
+		{Symbol: "P", Kind: "PE", Strike: 100, Expiry: d("2026-12-29")},
+	}
+	got, ok := PickOption(cs, "PE", 100, now, MinIdeaDays)
+	if !ok || got.Symbol != "P" {
+		t.Errorf("%+v ok=%v", got, ok)
+	}
+}

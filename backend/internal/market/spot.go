@@ -20,3 +20,13 @@ func SpotRef(underlying string) (Exchange, string) {
 
 // IsDerivative reports whether the exchange carries futures/options.
 func (e Exchange) IsDerivative() bool { return e == NFO || e == BFO }
+
+// DerivExchange is the derivative segment an underlying's contracts trade
+// on: BSE index products on BFO, everything else on NFO.
+func DerivExchange(underlying string) Exchange {
+	switch underlying {
+	case "SENSEX", "BANKEX":
+		return BFO
+	}
+	return NFO
+}

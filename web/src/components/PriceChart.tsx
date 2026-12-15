@@ -24,18 +24,20 @@ export function PriceChart({ symbol, exchange }: { symbol: string; exchange: str
       height: 240,
       layout: {
         background: { color: 'transparent' },
-        textColor: styles.color,
+        textColor: '#8794a6',
+        fontFamily: styles.getPropertyValue('--font-data') || 'monospace',
+        fontSize: 11,
       },
       grid: {
-        vertLines: { color: 'rgba(128,128,128,0.08)' },
-        horzLines: { color: 'rgba(128,128,128,0.08)' },
+        vertLines: { visible: false, color: '#e8ecf1' },
+        horzLines: { color: '#e8ecf1' },
       },
       rightPriceScale: { borderVisible: false },
       timeScale: { borderVisible: false },
     })
     const series = chart.addCandlestickSeries({
-      upColor: '#16a34a', downColor: '#dc2626',
-      wickUpColor: '#16a34a', wickDownColor: '#dc2626',
+      upColor: '#0b8f5b', downColor: '#d32f45',
+      wickUpColor: '#0b8f5b', wickDownColor: '#d32f45',
       borderVisible: false,
     })
     chartRef.current = chart

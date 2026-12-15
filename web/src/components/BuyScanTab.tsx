@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, type ScanPick, type ScanResponse } from '../lib/api'
 import { DataTable, type Column } from './DataTable'
+import { Icon } from './Icon'
+import { Banner, EmptyState } from './States'
 
 /** Buy Signals tab: the EOD scanner's ranked "pullback in an uptrend"
  *  picks — strong stocks that just dipped while selling pressure fades.
@@ -10,7 +12,9 @@ export function BuyScanTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true)
+    setError('')
     api
       .latestScan()
       .then(setScan)
@@ -18,34 +22,64 @@ export function BuyScanTab() {
       .finally(() => setLoading(false))
   }, [])
 
+  useEffect(load, [load])
+
   return (
     <section>
-      <h2>
-        <span>Buy Signals</span>
+      <div className="heading-row">
+        <h2>Buy Signals</h2>
         <span className="count">
           {loading
             ? 'loading…'
-            : scan?.scan_date
-              ? `${scan.picks.length} picks · scanned ${scan.scan_date}`
-              : 'no scan yet'}
+            : error
+              ? 'load failed'
+              : scan?.scan_date
+                ? `${scan.picks.length} picks · scanned ${scan.scan_date}`
+                : 'no scan yet'}
         </span>
-      </h2>
-      <p className="hint-text">
-        Strong stocks in an uptrend that just pulled back while selling
-        volume dries up — ranked by bounce-back score. Not investment
-        advice; diversify across picks.
-      </p>
+      </div>
+      <Banner>
+        Strong stocks in an uptrend that just pulled back while selling volume dries up — ranked by
+        bounce-back score. Not investment advice; diversify across picks.
+      </Banner>
 
-      {error && <p className="error-msg">{error}</p>}
+      {error && (
+        <Banner
+          tone="error"
+          action={
+            <button type="button" onClick={load}>
+              Retry
+            </button>
+          }
+        >
+          {error}
+        </Banner>
+      )}
 
-      <DataTable
-        columns={columns}
-        rows={scan?.picks ?? []}
-        rowKey={(p) => p.symbol}
-        rowClassName={() => 'signal-row'}
-        emptyMessage="No picks yet — the scanner runs after market close; results appear once a scan qualifies stocks."
-        maxHeight="65vh"
-      />
+      {error ? (
+        <EmptyState icon="alert" title="Scan results unavailable">
+          The scan service did not respond. Check your connection and try again.
+        </EmptyState>
+      ) : (
+        <DataTable
+          columns={columns}
+          rows={scan?.picks ?? []}
+          rowKey={(p) => p.symbol}
+          rowClassName={() => 'signal-row'}
+          loading={loading}
+          emptyTitle="No picks yet"
+          emptyMessage="The scanner runs after market close. Results appear here once a scan qualifies stocks."
+          emptyIcon="inbox"
+          maxHeight="65vh"
+        />
+      )}
+
+      {scan?.scan_date && !error && (
+        <p className="foot-note">
+          <Icon name="clock" size={13} />
+          Scanner runs once after market close.
+        </p>
+      )}
     </section>
   )
 }
@@ -54,6 +88,7 @@ const columns: Column<ScanPick>[] = [
   {
     key: 'rank',
     header: '#',
+    mobile: 'hide',
     render: (p) => <span className="num-muted">{p.rank}</span>,
   },
   {
@@ -104,6 +139,7 @@ const columns: Column<ScanPick>[] = [
   {
     key: 'reasons',
     header: 'Why it qualifies',
+    mobile: 'full',
     render: (p) => (
       <span className="reasons-cell">
         {p.reasons.map((r) => (

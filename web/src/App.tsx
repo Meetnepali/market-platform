@@ -8,6 +8,8 @@ import { StockDetail } from './components/StockDetail'
 import { FnoTab } from './components/FnoTab'
 import { BuyScanTab } from './components/BuyScanTab'
 import { DataTable, type Column } from './components/DataTable'
+import { Icon } from './components/Icon'
+import { Banner, EmptyState } from './components/States'
 
 const ALL = ['*'] // stream every stock the backend tracks
 const ALLOWED_EMAIL = 'meetnepali922@gmail.com'
@@ -48,33 +50,97 @@ function SignIn() {
 
   return (
     <main className="signin">
-      <div className="signin-card">
-        <div className="logo-mark">▲▼</div>
-        <h1>Market Platform</h1>
-        <p className="tagline">Live NSE/BSE Signals &amp; Streaming Quotes</p>
-        <form onSubmit={signIn}>
-          <input
-            type="email"
-            required
-            autoComplete="email"
-            placeholder="Email address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <input
-            type="password"
-            required
-            autoComplete="current-password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'Signing in…' : 'Sign In'}
-          </button>
-          {error && <p className="error-msg">{error}</p>}
-        </form>
-      </div>
+      <section className="signin-statement">
+        <div className="brand">
+          <span className="logo-mark">
+            <Icon name="trending-up" size={18} />
+          </span>
+          <h1>Market Platform</h1>
+        </div>
+        <div>
+          <h2>
+            NSE and BSE,
+            <br />
+            streaming live.
+          </h2>
+          <p>
+            Quotes for every tracked stock, index and F&amp;O underlying, plus end-of-day buy scans ranked by score.
+          </p>
+        </div>
+        <div className="signin-trace" aria-hidden>
+          <svg viewBox="0 0 648 110" preserveAspectRatio="none">
+            <line x1="0" y1="100" x2="648" y2="100" stroke="#2a3644" strokeDasharray="4 4" />
+            <polyline
+              fill="none"
+              stroke="#4c8dff"
+              strokeWidth="2"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              points="0,100 50,88 100,94 150,70 200,76 250,52 300,60 350,40 400,52 450,30 500,38 550,16 600,24 648,6"
+            />
+          </svg>
+        </div>
+        <div className="readouts">
+          <div>
+            <span>NIFTY 50</span>
+            <b>24,318.55</b>
+          </div>
+          <div>
+            <span>SENSEX</span>
+            <b>79,845.60</b>
+          </div>
+          <div>
+            <span>TRACKED</span>
+            <b>2,184</b>
+          </div>
+        </div>
+      </section>
+
+      <section className="signin-form-wrap">
+        <div className="signin-card">
+          <h2>Sign in</h2>
+          <p>Private workspace. Access is limited to the account owner.</p>
+          <form onSubmit={signIn}>
+            <label className="field">
+              <span>Email</span>
+              <span className="input-wrap">
+                <Icon name="mail" />
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </span>
+            </label>
+            <label className="field">
+              <span>Password</span>
+              <span className="input-wrap">
+                <Icon name="lock" />
+                <input
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </span>
+            </label>
+            <button type="submit" className="btn-primary" disabled={busy}>
+              {busy ? 'Signing in…' : 'Sign in'}
+            </button>
+            {error && (
+              <p className="error-msg" role="alert">
+                <Icon name="alert" size={14} />
+                {error}
+              </p>
+            )}
+          </form>
+        </div>
+      </section>
     </main>
   )
 }
@@ -126,19 +192,22 @@ function Dashboard({ email }: { email: string }) {
   )
 
   return (
-    <main className="dashboard">
-      <header>
-        <div className="brand-wrapper">
+    <>
+      <header className="app-header">
+        <div className="brand">
+          <span className="logo-mark">
+            <Icon name="trending-up" size={16} />
+          </span>
           <h1>Market Platform</h1>
           <span className="live-badge">
             <span className="live-dot" aria-hidden />
-            Live
+            LIVE
           </span>
         </div>
         <div className="user-nav">
           <span className="who">{email}</span>
           <button className="btn-signout" onClick={() => supabase.auth.signOut()}>
-            Sign Out
+            Sign out
           </button>
         </div>
       </header>
@@ -147,7 +216,7 @@ function Dashboard({ email }: { email: string }) {
 
       {/* Primary section switch: Equity vs F&O — two distinct worlds,
           each with its own instruments, own analysis, own workflow. */}
-      <nav className="section-tabs">
+      <nav className="section-nav">
         {SECTIONS.map((s) => (
           <button
             key={s.key}
@@ -162,42 +231,44 @@ function Dashboard({ email }: { email: string }) {
         ))}
       </nav>
 
-      {section === 'equity' && (
-        <>
-          <nav className="tabs">
-            {EQUITY_TABS.map((t) => (
-              <button
-                key={t.key}
-                className={equityTab === t.key ? 'tab active' : 'tab'}
-                onClick={() => setEquityTab(t.key)}
-              >
-                {t.label}
-                {t.key === 'buy' && buySignals.length > 0 && (
-                  <span className="pill buy-pill">{buySignals.length}</span>
-                )}
-                {t.key === 'sell' && sellSignals.length > 0 && (
-                  <span className="pill sell-pill">{sellSignals.length}</span>
-                )}
-              </button>
-            ))}
-          </nav>
+      <main className="content">
+        {section === 'equity' && (
+          <>
+            <nav className="tabs">
+              {EQUITY_TABS.map((t) => (
+                <button
+                  key={t.key}
+                  className={equityTab === t.key ? 'tab active' : 'tab'}
+                  onClick={() => setEquityTab(t.key)}
+                >
+                  {t.label}
+                  {t.key === 'buy' && buySignals.length > 0 && (
+                    <span className="pill buy-pill">{buySignals.length}</span>
+                  )}
+                  {t.key === 'sell' && sellSignals.length > 0 && (
+                    <span className="pill sell-pill">{sellSignals.length}</span>
+                  )}
+                </button>
+              ))}
+            </nav>
 
-          {equityTab === 'watchlist' && <MarketTab quotes={quotes} />}
-          {equityTab === 'buy' && <BuyScanTab />}
-          {equityTab === 'sell' && (
-            <SignalTab
-              title="Sell Signals"
-              hint="Stocks up ≥20% over the last week — overbought, consider booking profit."
-              signals={sellSignals}
-              tone="down"
-            />
-          )}
-          {equityTab === 'stats' && <StatsTab quotes={quotes} />}
-        </>
-      )}
+            {equityTab === 'watchlist' && <MarketTab quotes={quotes} />}
+            {equityTab === 'buy' && <BuyScanTab />}
+            {equityTab === 'sell' && (
+              <SignalTab
+                title="Sell Signals"
+                hint="Stocks up ≥20% over the last week — overbought, consider booking profit."
+                signals={sellSignals}
+                tone="down"
+              />
+            )}
+            {equityTab === 'stats' && <StatsTab quotes={quotes} />}
+          </>
+        )}
 
-      {section === 'fno' && <FnoTab quotes={quotes} />}
-    </main>
+        {section === 'fno' && <FnoTab quotes={quotes} />}
+      </main>
+    </>
   )
 }
 
@@ -219,10 +290,12 @@ function IndicesStrip({ quotes }: { quotes: Record<string, Quote> }) {
         return (
           <div key={sym} className="index-card">
             <span className="index-name">{sym}</span>
-            <b>{q.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</b>
-            <span className={chg >= 0 ? 'up' : 'down'}>
-              {chg >= 0 ? '+' : ''}
-              {chg.toFixed(2)}%
+            <span className="index-reading">
+              <b>{q.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</b>
+              <span className={chg >= 0 ? 'up' : 'down'}>
+                {chg >= 0 ? '+' : ''}
+                {chg.toFixed(2)}%
+              </span>
             </span>
           </div>
         )
@@ -254,22 +327,25 @@ function MarketTab({ quotes }: { quotes: Record<string, Quote> }) {
 
   const visible = rows.slice(0, MAX_ROWS)
 
+  const waiting = Object.keys(quotes).length === 0
+
   return (
     <section>
-      <h2>
-        <span>Live Watchlist</span>
+      <div className="heading-row">
+        <h2>Live Watchlist</h2>
         <span className="count">
-          {rows.length.toLocaleString('en-IN')} stocks streaming
-          {rows.length > MAX_ROWS && ` · showing top ${MAX_ROWS}`}
+          {waiting
+            ? 'connecting to feed…'
+            : `${rows.length.toLocaleString('en-IN')} stocks streaming${rows.length > MAX_ROWS ? ` · showing top ${MAX_ROWS}` : ''}`}
         </span>
-      </h2>
+      </div>
 
       <div className="toolbar">
         <div className="search-box">
-          <span className="search-icon">🔍</span>
+          <Icon name="search" size={15} />
           <input
             type="search"
-            placeholder="Search stock symbol… (e.g. RELIANCE, TCS)"
+            placeholder="Search symbol, e.g. RELIANCE, TCS"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -296,12 +372,21 @@ function MarketTab({ quotes }: { quotes: Record<string, Quote> }) {
         </div>
       </div>
 
+      {waiting && (
+        <Banner tone="info" icon="loader">
+          Waiting for live price updates from feed…
+        </Banner>
+      )}
+
       <DataTable
         columns={watchlistColumns}
         rows={visible}
         rowKey={(q) => `${q.exchange}:${q.instrument}`}
         onRowClick={setSelected}
-        emptyMessage="Waiting for live price updates from feed…"
+        loading={waiting}
+        emptyTitle="No stocks match"
+        emptyMessage="Try a different symbol."
+        emptyIcon="search"
         maxHeight="65vh"
       />
 
@@ -325,18 +410,20 @@ function SignalTab({
 }) {
   return (
     <section>
-      <h2>
-        <span>{title}</span>
+      <div className="heading-row">
+        <h2>{title}</h2>
         <span className="count">{signals.length} generated</span>
-      </h2>
-      <p className="hint-text">{hint}</p>
+      </div>
+      <Banner>{hint}</Banner>
 
       <DataTable
         columns={signalColumns(tone)}
         rows={signals.slice(0, 200)}
         rowKey={(s) => s.id}
         rowClassName={() => 'signal-row'}
-        emptyMessage="No signals active yet — incoming signals will trigger and display here immediately."
+        emptyTitle="No signals active yet"
+        emptyMessage="Incoming signals appear here as soon as a stock crosses the threshold."
+        emptyIcon="clock"
         maxHeight="55vh"
       />
     </section>
@@ -412,57 +499,61 @@ function StatsTab({ quotes }: { quotes: Record<string, Quote> }) {
 
   if (stats.total === 0) {
     return (
-      <div className="empty-state">
-        <p>Weekly data is still loading — values will populate as price history aggregates.</p>
-      </div>
+      <section>
+        <div className="heading-row">
+          <h2>Market Breadth &amp; Distribution</h2>
+          <span className="count">0 stocks tracked</span>
+        </div>
+        <EmptyState icon="chart" title="Weekly data is still loading">
+          Values populate as price history aggregates. This usually takes a few minutes after market open.
+        </EmptyState>
+      </section>
     )
   }
 
+  const buckets: { label: string; n: number; tone: 'up' | 'down' | '' }[] = [
+    { label: 'Down >20%', n: stats.down20, tone: 'down' },
+    { label: 'Down 10–20%', n: stats.down10, tone: 'down' },
+    { label: 'Down 5–10%', n: stats.down5, tone: 'down' },
+    { label: '±5% neutral', n: stats.flat, tone: '' },
+    { label: 'Up 5–10%', n: stats.up5, tone: 'up' },
+    { label: 'Up 10–20%', n: stats.up10, tone: 'up' },
+    { label: 'Up >20%', n: stats.up20, tone: 'up' },
+  ]
+  const maxN = Math.max(1, ...buckets.map((b) => b.n))
+
   return (
     <section>
-      <h2>
-        <span>Market Breadth &amp; Distribution</span>
+      <div className="heading-row">
+        <h2>Market Breadth &amp; Distribution</h2>
         <span className="count">{stats.total.toLocaleString('en-IN')} stocks tracked</span>
-      </h2>
+      </div>
 
-      <div className="stat-grid">
-        <div className="stat-card down">
-          <b>{stats.down20}</b>
-          <span>Down &gt; 20%</span>
+      <div className="panel">
+        <div className="panel-head">
+          <h3>1-week move distribution</h3>
+          <span>bar height √ scaled</span>
         </div>
-        <div className="stat-card down">
-          <b>{stats.down10}</b>
-          <span>Down 10–20%</span>
-        </div>
-        <div className="stat-card down">
-          <b>{stats.down5}</b>
-          <span>Down 5–10%</span>
-        </div>
-        <div className="stat-card">
-          <b>{stats.flat}</b>
-          <span>±5% Neutral</span>
-        </div>
-        <div className="stat-card up">
-          <b>{stats.up5}</b>
-          <span>Up 5–10%</span>
-        </div>
-        <div className="stat-card up">
-          <b>{stats.up10}</b>
-          <span>Up 10–20%</span>
-        </div>
-        <div className="stat-card up">
-          <b>{stats.up20}</b>
-          <span>Up &gt; 20%</span>
+        <div className="stat-grid">
+          {buckets.map((b) => (
+            <div key={b.label} className={`stat-card ${b.tone}`}>
+              <b>{b.n.toLocaleString('en-IN')}</b>
+              <span>{b.label}</span>
+              <div className="stat-bar-well">
+                <div className="stat-bar" style={{ height: `${Math.max(3, Math.sqrt(b.n / maxN) * 100)}%` }} />
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
       <div className="two-col">
         <div>
-          <h2>Top 10 Weekly Losers</h2>
+          <h3 className="sub-heading">Top 10 weekly losers</h3>
           <MoversTable rows={stats.losers} />
         </div>
         <div>
-          <h2>Top 10 Weekly Gainers</h2>
+          <h3 className="sub-heading">Top 10 weekly gainers</h3>
           <MoversTable rows={stats.gainers} />
         </div>
       </div>
@@ -582,6 +673,7 @@ const watchlistColumns: Column<Quote>[] = [
     key: 'range',
     header: 'Day Range (L – H)',
     align: 'right',
+    mobile: 'hide',
     render: (q) => (
       <span className="num-muted">
         {q.low && q.high ? `${fmtCurrency(q.low)} – ${fmtCurrency(q.high)}` : '—'}
@@ -592,6 +684,7 @@ const watchlistColumns: Column<Quote>[] = [
     key: 'volume',
     header: 'Volume',
     align: 'right',
+    mobile: 'hide',
     render: (q) => <span className="num-muted">{fmtVolume(q.volume)}</span>,
   },
 ]

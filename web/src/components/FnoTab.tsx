@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, type FnoContract, type FnoContracts, type FnoUnderlying, type Quote } from '../lib/api'
 import { PriceChart } from './PriceChart'
 import { DataTable, type Column } from './DataTable'
+import { Icon } from './Icon'
+import { Banner } from './States'
 
 interface StrikeRow {
   strike: number
@@ -70,76 +72,112 @@ export function FnoTab({ quotes }: { quotes: Record<string, Quote> }) {
 
   const expiries = contracts ? Object.keys(contracts.options_by_expiry).sort() : []
 
+  const spotChg = spot?.previous_close ? ((spot.ltp - spot.previous_close) / spot.previous_close) * 100 : null
+
   return (
     <section>
       <div className="toolbar">
-        <select value={selected} onChange={(e) => setSelected(e.target.value)}>
-          {underlyings.map((u) => (
-            <option key={u.underlying} value={u.underlying}>
-              {u.underlying} ({u.options} opts)
-            </option>
-          ))}
-        </select>
-        {spot && (
-          <span className="spot">
-            Spot <b>₹{spot.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</b>
-          </span>
-        )}
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <label className="select-field">
+            <span>Underlying</span>
+            <select value={selected} onChange={(e) => setSelected(e.target.value)}>
+              {underlyings.map((u) => (
+                <option key={u.underlying} value={u.underlying}>
+                  {u.underlying} ({u.options} opts)
+                </option>
+              ))}
+            </select>
+            <Icon name="chevron" size={14} />
+          </label>
+          {spot && (
+            <div className="spot">
+              <span>SPOT</span>
+              <b>₹{spot.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</b>
+              {spotChg != null && (
+                <span className={spotChg >= 0 ? 'up' : 'down'}>
+                  {spotChg >= 0 ? '+' : ''}
+                  {spotChg.toFixed(2)}%
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
-      <PriceChart symbol={spotSymbol} exchange="NSE" />
+      <div className="panel">
+        <div className="panel-head">
+          <h3>{spotSymbol} · price history</h3>
+        </div>
+        <PriceChart symbol={spotSymbol} exchange="NSE" />
+      </div>
 
-      <h2>Futures</h2>
-      {!contracts ? (
-        <p className="empty">Loading contracts…</p>
-      ) : (
-        <DataTable
-          columns={futuresColumns}
-          rows={contracts.futures}
-          rowKey={(f) => f.symbol}
-          maxHeight="30vh"
-          emptyMessage="No futures contracts for this underlying."
-        />
-      )}
+      <div className="derivs">
+        <div>
+          <h3 className="sub-heading">Futures</h3>
+          {!contracts ? (
+            <p className="empty">Loading contracts…</p>
+          ) : (
+            <DataTable
+              columns={futuresColumns}
+              rows={contracts.futures}
+              rowKey={(f) => f.symbol}
+              maxHeight="30vh"
+              emptyTitle="No futures"
+              emptyMessage="No futures contracts for this underlying."
+            />
+          )}
+          <Banner tone="info" icon="plug">
+            Live premiums need the Kite feed. Strikes, expiries and lot sizes are live from the exchange
+            contract master; premiums, OI and IV stream in once Kite Connect (₹500/mo) is enabled.
+          </Banner>
+        </div>
 
-      <h2>
-        Option chain{' '}
-        {expiries.length > 0 && (
-          <select value={expiry} onChange={(e) => setExpiry(e.target.value)}>
-            {expiries.map((e) => (
-              <option key={e} value={e}>{e}</option>
-            ))}
-          </select>
-        )}
-      </h2>
-      {chain.length === 0 ? (
-        <p className="empty">No option contracts for this underlying.</p>
-      ) : (
-        <>
-          <DataTable
-            className="chain"
-            columns={chainColumns}
-            rows={chain}
-            rowKey={(r) => String(r.strike)}
-            rowClassName={(r) => (r.isAtm ? 'atm' : undefined)}
-            maxHeight="55vh"
-          />
-          <p className="empty">
-            Contract structure is live from the exchange master (strikes, expiries, lot sizes).
-            Premiums, OI and IV stream in once the Kite Connect feed (₹500/mo) is enabled — no
-            free API provides live Indian F&O prices.
-          </p>
-        </>
-      )}
+        <div>
+          <div className="chain-head">
+            <h3 className="sub-heading">Option chain</h3>
+            {expiries.length > 0 && (
+              <label className="select-field">
+                <span>Expiry</span>
+                <select value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+                  {expiries.map((e) => (
+                    <option key={e} value={e}>
+                      {e}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="chevron" size={14} />
+              </label>
+            )}
+          </div>
+          {chain.length === 0 ? (
+            <p className="empty">No option contracts for this underlying.</p>
+          ) : (
+            <>
+              <DataTable
+                className="chain"
+                columns={chainColumns}
+                rows={chain}
+                rowKey={(r) => String(r.strike)}
+                rowClassName={(r) => (r.isAtm ? 'atm' : undefined)}
+                maxHeight="55vh"
+              />
+              <p className="atm-note">
+                <span className="atm-swatch" />
+                At the money: strike nearest spot
+              </p>
+            </>
+          )}
+        </div>
+      </div>
     </section>
   )
 }
 
 const futuresColumns: Column<FnoContract>[] = [
   { key: 'contract', header: 'Contract', render: (f) => <span className="sym">{f.symbol}</span> },
-  { key: 'expiry', header: 'Expiry', render: (f) => f.expiry },
-  { key: 'lot', header: 'Lot size', render: (f) => f.lot_size },
-  { key: 'price', header: 'Price', render: () => <span className="empty">live with Kite feed</span> },
+  { key: 'expiry', header: 'Expiry', render: (f) => <span className="num-muted">{f.expiry}</span> },
+  { key: 'lot', header: 'Lot', align: 'right', render: (f) => <span className="num-muted">{f.lot_size}</span> },
+  { key: 'price', header: 'Price', align: 'right', render: () => <span className="empty">Kite feed</span> },
 ]
 
 const chainColumns: Column<StrikeRow>[] = [
@@ -151,5 +189,5 @@ const chainColumns: Column<StrikeRow>[] = [
     width: '120px',
     render: (r) => <b>{r.strike.toLocaleString('en-IN')}</b>,
   },
-  { key: 'pe', header: 'Put (PE)', render: (r) => r.pe ?? '—' },
+  { key: 'pe', header: 'Put (PE)', align: 'right', render: (r) => r.pe ?? '—' },
 ]

@@ -81,6 +81,81 @@ export interface FnoUnderlying {
   options: number
 }
 
+export interface FnoIdea {
+  symbol: string
+  kind: string
+  strike: number
+  expiry: string
+  days_to_expiry: number
+  lot_size: number
+  priced: boolean
+  premium?: number
+  cost_per_lot?: number
+  note?: string
+}
+
+export type FnoSignalType = 'NEW_BUYERS' | 'NEW_SELLERS' | 'SELLERS_EXITING' | 'BUYERS_EXITING'
+
+export interface FnoSignal {
+  id: string
+  symbol: string
+  underlying: string
+  kind: 'FUT' | 'CE' | 'PE'
+  signal_type: FnoSignalType
+  bias: 'BULLISH' | 'BEARISH'
+  score: number
+  price: number
+  reasons: string[] | null
+  metrics: Record<string, number> | null
+  created_at: string
+}
+
+export interface FnoPlan {
+  underlying: string
+  bias: 'BULLISH' | 'BEARISH'
+  spot: number
+  contract: string
+  kind: 'CE' | 'PE'
+  strike: number
+  expiry: string
+  days_to_expiry: number
+  lot_size: number
+  /** False without a live option price; only the levels below are then filled. */
+  priced: boolean
+  entry: number
+  cost_per_lot: number
+  breakeven_at_expiry: number
+  breakeven_move_pct: number
+  target_underlying: number
+  target_source: string
+  target_premium: number
+  profit_per_lot: number
+  return_at_target: number
+  stop_premium: number
+  stop_underlying: number
+  loss_per_lot: number
+  reward_risk: number
+  verdict: 'TAKE' | 'SKIP'
+  reasons: string[]
+  caveat: string
+}
+
+export type FnoPlanResponse =
+  | { available: true; plan: FnoPlan }
+  | { available: false; reason: string }
+
+export interface LadderRead {
+  underlying: string
+  expiry: string
+  call_oi: number
+  put_oi: number
+  put_call_ratio: number
+  max_call_strike: number
+  max_put_strike: number
+  strikes: number
+  updated_at: string
+}
+
 export interface ScanPick {
   symbol: string
   rank: number
@@ -88,6 +163,7 @@ export interface ScanPick {
   close: number
   reasons: string[]
   metrics: Record<string, number>
+  option?: FnoIdea
 }
 
 export interface ScanResponse {
@@ -146,6 +222,11 @@ export const api = {
     ),
   fnoUnderlyings: () => get<FnoUnderlying[]>('/api/fno/underlyings'),
   fnoContracts: (underlying: string) => get<FnoContracts>(`/api/fno/${underlying}`),
+  fnoSignals: (underlying = '', limit = 100) =>
+    get<FnoSignal[]>(`/api/fno/signals?limit=${limit}${underlying ? `&underlying=${underlying}` : ''}`),
+  fnoLadder: (underlying: string) => get<LadderRead[]>(`/api/fno/${underlying}/ladder`),
+  fnoPlan: (underlying: string, bias?: 'bullish' | 'bearish') =>
+    get<FnoPlanResponse>(`/api/fno/${underlying}/plan${bias ? `?bias=${bias}` : ''}`),
   candles: (symbol: string, limit = 500) =>
     get<Candle[]>(`/api/candles/${symbol}?limit=${limit}`),
   signals: (limit = 100) => get<Signal[]>(`/api/signals?limit=${limit}`),

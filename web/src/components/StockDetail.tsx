@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type Quote, type StockDetails } from '../lib/api'
 import { PriceChart } from './PriceChart'
+import { Icon } from './Icon'
 
 /**
  * Groww-style stock detail drawer: Performance (day + 52-week range
@@ -44,7 +45,7 @@ export function StockDetail({ quote, onClose }: { quote: Quote; onClose: () => v
             {d?.name && <p className="company-name">{d.name}</p>}
           </div>
           <button className="drawer-close" onClick={onClose} aria-label="Close">
-            ✕
+            <Icon name="x" size={15} />
           </button>
         </div>
 
@@ -52,9 +53,17 @@ export function StockDetail({ quote, onClose }: { quote: Quote; onClose: () => v
           <span className="main-price">
             ₹{quote.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </span>
-          <span className={`chg-pill ${isUp ? 'up' : 'down'}`}>
-            <span className="arrow">{isUp ? '▲' : '▼'}</span>
-            {Math.abs(chg).toFixed(2)}% today
+          <span className="price-meta">
+            <span className={`chg-pill ${isUp ? 'up' : 'down'}`}>
+              {isUp ? '+' : '-'}
+              {Math.abs(chg).toFixed(2)}%
+            </span>
+            {quote.previous_close > 0 && (
+              <span>
+                {isUp ? '+' : '-'}₹{fmtNum(Math.abs(quote.ltp - quote.previous_close))} today · prev close ₹
+                {fmtNum(quote.previous_close)}
+              </span>
+            )}
           </span>
         </div>
 
@@ -82,8 +91,17 @@ export function StockDetail({ quote, onClose }: { quote: Quote; onClose: () => v
         {/* ── Fundamentals ── */}
         <div>
           <h3>Fundamentals</h3>
-          {error && <p className="hint-text">{error}</p>}
-          {!d && !error && <p className="hint-text">Loading company fundamentals…</p>}
+          {error && <p className="empty">{error}</p>}
+          {!d && !error && (
+            <div className="fund-grid" aria-busy="true">
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="skeleton-tile">
+                  <span className="skeleton-bar" />
+                  <span className="skeleton-bar" />
+                </div>
+              ))}
+            </div>
+          )}
           {d && (
             <div className="fund-grid">
               <KV k="Market Cap" v={fmtCr(d.market_cap)} hint="Total valuation" />
@@ -150,18 +168,17 @@ function RangeSlider({ label, low, high, value }: { label: string; low: number; 
   const pct = high > low ? Math.min(100, Math.max(0, ((value - low) / (high - low)) * 100)) : 50
   return (
     <div className="range-card">
-      <div className="range-labels">
-        <span>
-          {label} Low<br />
-          <b>₹{fmtNum(low)}</b>
-        </span>
-        <span style={{ textAlign: 'right' }}>
-          {label} High<br />
-          <b>₹{fmtNum(high)}</b>
-        </span>
+      <div className="range-head">
+        <span>{label}</span>
+        <span>{Math.round(pct)}% of range</span>
       </div>
       <div className="range-track">
+        <div className="range-fill" style={{ width: `${pct}%` }} />
         <div className="range-marker" style={{ left: `${pct}%` }} />
+      </div>
+      <div className="range-ends">
+        <span>₹{fmtNum(low)}</span>
+        <span>₹{fmtNum(high)}</span>
       </div>
     </div>
   )
@@ -172,7 +189,6 @@ function KV({ k, v, hint }: { k: string; v: string; hint?: string }) {
     <div className="kv-card" title={hint}>
       <span className="kv-key">{k}</span>
       <span className="kv-val">{v}</span>
-      {hint && <span className="kv-hint">{hint}</span>}
     </div>
   )
 }

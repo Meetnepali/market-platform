@@ -31,6 +31,11 @@ const (
 	StreamMaxLen = 200_000
 )
 
+// KeyWeekAgo is one hash of "EXCHANGE:SYMBOL" → the close five trading days
+// before today. The scanner fills it from daily history; ingestion attaches
+// it to ticks from feeds (Kite) that carry no weekly context.
+const KeyWeekAgo = "market:weekago"
+
 // KeyQuote is the latest-quote hash for one instrument.
 func KeyQuote(exchange, instrument string) string {
 	return fmt.Sprintf("market:quote:%s:%s", exchange, instrument)
@@ -53,6 +58,22 @@ func KeyCooldown(strategyID, instrument, signalType string) string {
 // outside market hours, or a stock pinned at one level).
 func KeyLastSignalPrice(strategyID, instrument, signalType string) string {
 	return fmt.Sprintf("signal:lastprice:%s:%s:%s", strategyID, instrument, signalType)
+}
+
+// KeyOIBase holds a contract's first open-interest reading of the day, the
+// baseline its "OI change" is measured against. Survives engine restarts.
+func KeyOIBase(instrument, day string) string {
+	return fmt.Sprintf("fno:oibase:%s:%s", day, instrument)
+}
+
+// KeyFnoCooldown debounces F&O signals per contract and signal type.
+func KeyFnoCooldown(instrument, signalType string) string {
+	return fmt.Sprintf("fno:cooldown:%s:%s", instrument, signalType)
+}
+
+// KeyLadder holds the latest strike-ladder summaries for one underlying.
+func KeyLadder(underlying string) string {
+	return fmt.Sprintf("fno:ladder:%s", underlying)
 }
 
 // NewRedis connects and pings with a bounded timeout.

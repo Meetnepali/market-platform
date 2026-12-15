@@ -39,8 +39,16 @@ var instrumentDumps = map[string]string{
 // fnoUnderlyings limits option seeding to liquid underlyings; futures
 // are seeded for every underlying. Pass -fno-all to override.
 var fnoUnderlyings = map[string]bool{
-	"NIFTY": true, "BANKNIFTY": true, "FINNIFTY": true, "MIDCPNIFTY": true,
+	"NIFTY": true, "BANKNIFTY": true, "FINNIFTY": true, "MIDCPNIFTY": true, "SENSEX": true,
 	"RELIANCE": true, "TCS": true, "HDFCBANK": true, "INFY": true, "SBIN": true,
+}
+
+// streamedIndices are the index instruments the app tracks. Kite lists them
+// in segment INDICES; without their token they never tick on the live feed,
+// and F&O has no spot price to work from.
+var streamedIndices = map[string]bool{
+	"NIFTY 50": true, "NIFTY BANK": true, "NIFTY IT": true,
+	"NIFTY FIN SERVICE": true, "SENSEX": true,
 }
 
 // A liquid default universe so a fresh install has something sensible.
@@ -186,6 +194,12 @@ func download(url, exchange string, all bool, want map[string]bool) ([]row, int,
 			continue
 		}
 
+		if rec[col["segment"]] == "INDICES" {
+			if streamedIndices[sym] {
+				rows = append(rows, row{token: token, symbol: sym, tickSize: tick, lotSize: lot, kind: "INDEX"})
+			}
+			continue
+		}
 		if itype != "EQ" || rec[col["segment"]] != exchange {
 			continue
 		}

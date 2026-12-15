@@ -39,6 +39,7 @@ type Engine struct {
 	state      map[string]*rollingState  // per instrument symbol
 
 	candles *CandleAggregator
+	fno     *fnoState
 }
 
 func New(rdb *redis.Client, db *pgxpool.Pool, log *slog.Logger, group, name string, flushEvery time.Duration) *Engine {
@@ -50,6 +51,7 @@ func New(rdb *redis.Client, db *pgxpool.Pool, log *slog.Logger, group, name stri
 		name:    name,
 		state:   map[string]*rollingState{},
 		candles: NewCandleAggregator(db, log, flushEvery),
+		fno:     newFnoState(),
 	}
 }
 
@@ -63,6 +65,8 @@ func (e *Engine) Run(ctx context.Context) error {
 
 	go e.refreshStrategiesLoop(ctx)
 	go e.candles.Run(ctx)
+	go e.refreshMasterLoop(ctx)
+	go e.publishLadderLoop(ctx)
 
 	for {
 		res, err := e.rdb.XReadGroup(ctx, &redis.XReadGroupArgs{
@@ -118,6 +122,7 @@ func (e *Engine) handleMessage(ctx context.Context, msg redis.XMessage) {
 	}
 	metrics := st.update(&q)
 	e.candles.Observe(&q)
+	e.handleFno(ctx, &q, st, metrics) // F&O words, ladder, OI buildup
 
 	// 2. Evaluate every enabled strategy watching this instrument.
 	e.mu.RLock()

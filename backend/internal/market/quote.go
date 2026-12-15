@@ -15,14 +15,25 @@ type Exchange string
 const (
 	NSE Exchange = "NSE"
 	BSE Exchange = "BSE"
+	NFO Exchange = "NFO" // NSE derivatives (futures & options)
+	BFO Exchange = "BFO" // BSE derivatives
 )
+
+// Valid reports whether e is an exchange we ingest.
+func (e Exchange) Valid() bool {
+	switch e {
+	case NSE, BSE, NFO, BFO:
+		return true
+	}
+	return false
+}
 
 // Quote is the normalized tick/quote event flowing through the system.
 // Prices are paise-precision floats; monetary math that must be exact
 // (P&L, billing) belongs in the database as numeric, not here.
 type Quote struct {
 	Instrument      string    `json:"instrument"`       // e.g. "RELIANCE"
-	Exchange        Exchange  `json:"exchange"`         // NSE | BSE
+	Exchange        Exchange  `json:"exchange"`         // NSE | BSE | NFO | BFO
 	InstrumentToken uint32    `json:"instrument_token"` // provider token
 	LTP             float64   `json:"ltp"`
 	Open            float64   `json:"open"`
@@ -33,6 +44,11 @@ type Quote struct {
 	Bid             float64   `json:"bid,omitempty"`
 	Ask             float64   `json:"ask,omitempty"`
 	WeekAgoClose    float64   `json:"week_ago_close,omitempty"` // close ~5 trading days back (0 = unknown)
+	// Open interest (derivatives only; zero for shares and indices).
+	// OI is a running total of contracts currently held, not a per-tick delta.
+	OI        int64 `json:"oi,omitempty"`
+	OIDayHigh int64 `json:"oi_day_high,omitempty"`
+	OIDayLow  int64 `json:"oi_day_low,omitempty"`
 	EventTime       time.Time `json:"event_time"`  // provider timestamp (IST)
 	IngestTime      time.Time `json:"ingest_time"` // server-stamped on receipt
 }
@@ -43,12 +59,14 @@ func (q *Quote) Validate() error {
 	switch {
 	case q.Instrument == "":
 		return fmt.Errorf("empty instrument")
-	case q.Exchange != NSE && q.Exchange != BSE:
+	case !q.Exchange.Valid():
 		return fmt.Errorf("unknown exchange %q", q.Exchange)
 	case q.LTP <= 0:
 		return fmt.Errorf("non-positive ltp %f", q.LTP)
 	case q.Volume < 0:
 		return fmt.Errorf("negative volume %d", q.Volume)
+	case q.OI < 0:
+		return fmt.Errorf("negative open interest %d", q.OI)
 	case q.EventTime.IsZero():
 		return fmt.Errorf("zero event time")
 	}

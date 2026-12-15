@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, type ScanPick, type ScanResponse } from '../lib/api'
 import { DataTable, type Column } from './DataTable'
+import { Icon } from './Icon'
+import { Banner, EmptyState } from './States'
 
 /** Buy Signals tab: the EOD scanner's ranked "pullback in an uptrend"
  *  picks — strong stocks that just dipped while selling pressure fades.
@@ -10,7 +12,9 @@ export function BuyScanTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true)
+    setError('')
     api
       .latestScan()
       .then(setScan)
@@ -18,35 +22,117 @@ export function BuyScanTab() {
       .finally(() => setLoading(false))
   }, [])
 
+  useEffect(load, [load])
+
+  // A scan older than a long weekend is not "today's picks".
+  const scanAge = scan?.scan_date ? daysSince(scan.scan_date) : 0
+  const stale = scanAge > 4
+
   return (
     <section>
-      <h2>
-        <span>Buy Signals</span>
+      <div className="heading-row">
+        <h2>Buy Signals</h2>
         <span className="count">
           {loading
             ? 'loading…'
-            : scan?.scan_date
-              ? `${scan.picks.length} picks · scanned ${scan.scan_date}`
-              : 'no scan yet'}
+            : error
+              ? 'load failed'
+              : scan?.scan_date
+                ? `${scan.picks.length} picks · scanned ${scan.scan_date}${stale ? ` (${scanAge} days ago)` : ''}`
+                : 'no scan yet'}
         </span>
-      </h2>
-      <p className="hint-text">
-        Strong stocks in an uptrend that just pulled back while selling
-        volume dries up — ranked by bounce-back score. Not investment
-        advice; diversify across picks.
-      </p>
+      </div>
+      <Banner>
+        Strong stocks in an uptrend that just pulled back while selling volume dries up — ranked by
+        bounce-back score. Picks with F&amp;O contracts show a call: nearest expiry with about ten
+        days left, strike near price. Not investment advice; diversify across picks.
+      </Banner>
 
-      {error && <p className="error-msg">{error}</p>}
+      {stale && !error && (
+        <Banner tone="error">
+          These picks are {scanAge} days old (scanned {scan?.scan_date}) and may no longer apply. The scanner
+          has not run since; it needs to run after each market close.
+        </Banner>
+      )}
 
-      <DataTable
-        columns={columns}
-        rows={scan?.picks ?? []}
-        rowKey={(p) => p.symbol}
-        rowClassName={() => 'signal-row'}
-        emptyMessage="No picks yet — the scanner runs after market close; results appear once a scan qualifies stocks."
-        maxHeight="65vh"
-      />
+      {error && (
+        <Banner
+          tone="error"
+          action={
+            <button type="button" onClick={load}>
+              Retry
+            </button>
+          }
+        >
+          {error}
+        </Banner>
+      )}
+
+      {error ? (
+        <EmptyState icon="alert" title="Scan results unavailable">
+          The scan service did not respond. Check your connection and try again.
+        </EmptyState>
+      ) : (
+        <DataTable
+          columns={columns}
+          rows={scan?.picks ?? []}
+          rowKey={(p) => p.symbol}
+          rowClassName={() => 'signal-row'}
+          loading={loading}
+          emptyTitle="No picks yet"
+          emptyMessage="The scanner runs after market close. Results appear here once a scan qualifies stocks."
+          emptyIcon="inbox"
+          maxHeight="65vh"
+        />
+      )}
+
+      {scan?.scan_date && !error && (
+        <p className="foot-note">
+          <Icon name="clock" size={13} />
+          Scanner runs once after market close.
+        </p>
+      )}
     </section>
+  )
+}
+
+/** Whole days from an ISO date (YYYY-MM-DD) to today's date in India. */
+function daysSince(isoDate: string): number {
+  const ist = new Date(Date.now() + 5.5 * 3600 * 1000)
+  const today = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate())
+  const [y, m, d] = isoDate.split('-').map(Number)
+  return Math.round((today - Date.UTC(y, m - 1, d)) / 86_400_000)
+}
+
+const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+
+/** The call that goes with a pick, with the real rupee cost of one lot
+ *  when the live feed prices it. */
+function OptionLine({ pick }: { pick: ScanPick }) {
+  const o = pick.option
+  if (!o) return <span className="num-muted">No F&amp;O contracts</span>
+  return (
+    <span className="option-line">
+      <b className="option-name">
+        {pick.symbol} {o.strike.toLocaleString('en-IN')} {o.kind}
+      </b>
+      <span className="num-muted">
+        {o.expiry} · {o.days_to_expiry} days · lot {o.lot_size}
+      </span>
+      {o.priced && o.premium != null && o.cost_per_lot != null ? (
+        <span className="option-cost">
+          <span className="num-muted">
+            ₹{o.premium.toFixed(2)} × {o.lot_size}
+          </span>
+          <b>{rupees(o.cost_per_lot)}</b>
+        </span>
+      ) : (
+        <span className="option-cost unpriced">
+          <Icon name="plug" size={12} />
+          Cost needs live feed
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -54,6 +140,7 @@ const columns: Column<ScanPick>[] = [
   {
     key: 'rank',
     header: '#',
+    mobile: 'hide',
     render: (p) => <span className="num-muted">{p.rank}</span>,
   },
   {
@@ -102,8 +189,15 @@ const columns: Column<ScanPick>[] = [
     ),
   },
   {
+    key: 'option',
+    header: 'Option idea',
+    mobile: 'full',
+    render: (p) => <OptionLine pick={p} />,
+  },
+  {
     key: 'reasons',
     header: 'Why it qualifies',
+    mobile: 'full',
     render: (p) => (
       <span className="reasons-cell">
         {p.reasons.map((r) => (

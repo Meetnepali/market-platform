@@ -106,6 +106,12 @@ func (s *Server) handleGetCandles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListSignals(w http.ResponseWriter, r *http.Request) {
 	userID := UserID(r.Context())
 	limit := clampInt(r.URL.Query().Get("limit"), 100, 1000)
+	// ?segment=cash hides derivative contracts from the Buy/Sell tabs,
+	// ?segment=fno shows only them. Default keeps everything.
+	segment := r.URL.Query().Get("segment")
+	if segment != "cash" && segment != "fno" {
+		segment = "all"
+	}
 
 	rows, err := s.db.Query(r.Context(), `
 		select sig.id, sig.strategy_id, i.symbol, sig.signal_type,
@@ -114,8 +120,11 @@ func (s *Server) handleListSignals(w http.ResponseWriter, r *http.Request) {
 		join strategies st on st.id = sig.strategy_id
 		join instruments i on i.id = sig.instrument_id
 		where st.user_id = $1
+		  and ($3 = 'all'
+		       or ($3 = 'fno' and i.kind in ('FUT','CE','PE'))
+		       or ($3 = 'cash' and i.kind in ('EQ','INDEX')))
 		order by sig.created_at desc
-		limit $2`, userID, limit)
+		limit $2`, userID, limit, segment)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "query failed")
 		return
